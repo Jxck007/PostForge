@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Idea Machine — Release desk</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span> Idea machine</a>
+    <span class="meta"><span class="dot"></span> Release desk</span>
+  </header>
+  <main>
+    <div class="intro">
+      <p class="eyebrow">FILM &amp; MUSIC / CREATOR TOOL</p>
+      <h1>Good work.<br><em>Better release copy.</em></h1>
+      <p>From a song or film idea to a YouTube-ready draft.</p>
+    </div>
+    <div class="workspace">
+      <section class="panel brief" aria-labelledby="briefTitle">
+        <div class="section-head"><span>01 / BRIEF</span><h2 id="briefTitle">What are we releasing?</h2></div>
+        <form id="brief">
+          <fieldset><legend>Project type</legend><div class="segments">
+            <label><input name="type" type="radio" value="song" checked><span>♫ &nbsp; Song</span></label>
+            <label><input name="type" type="radio" value="film"><span>▣ &nbsp; Short film</span></label>
+          </div></fieldset>
+          <label for="topic">Project topic <span class="required">*</span></label>
+          <textarea id="topic" name="topic" rows="5" maxlength="300" required placeholder="A quiet acoustic track about returning to your hometown after years away…"></textarea>
+          <div class="field-note"><button id="example" class="text-button" type="button">Use an example</button><span id="count">0 / 300</span></div>
+          <label for="audience">Audience <span class="optional">Optional</span></label>
+          <input id="audience" name="audience" maxlength="120" placeholder="Indie music listeners, film lovers…">
+          <details id="connection" class="connection">
+            <summary><span id="connectLabel">Connect your AI key</span><span class="connection-badge" id="keyStatus">Not connected</span></summary>
+            <label for="key">OpenRouter API key</label>
+            <div class="keyrow"><input id="key" type="password" autocomplete="off" spellcheck="false" placeholder="Your limited API key"><button id="useKey" class="secondary" type="button">Connect</button></div>
+            <p>Use a <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noopener noreferrer">limited key from your own account</a>. Free-only model request; no automatic paid fallback. Your key stays in this tab, and your topic is sent directly to OpenRouter when generating.</p>
+            <button id="disconnect" type="button" class="text-button" hidden>Disconnect &amp; clear key</button>
+          </details>
+          <div class="actions">
+            <button id="generate" class="primary" type="submit"><span aria-hidden="true">✳</span> Generate ideas <span aria-hidden="true">↗</span></button>
+            <button id="cancel" class="secondary" type="button" hidden>Cancel</button>
+          </div>
+          <button id="sample" class="text-button sample" type="button">Preview a non-AI example</button>
+          <p id="status" role="status" aria-live="polite"></p>
+          <div id="error" class="error" role="alert" hidden></div>
+        </form>
+      </section>
+      <section class="panel output" aria-labelledby="outputTitle" aria-busy="false">
+        <div class="section-head output-head"><div><span>02 / OUTPUT</span><h2 id="outputTitle">Your release package</h2></div><span id="badge" class="badge">No draft</span></div>
+        <div id="empty" class="empty">
+          <div class="art" aria-hidden="true"><div class="art-disc"></div><div class="art-frame"><i></i><i></i><i></i><span>PLAY</span></div></div>
+          <p class="empty-title">Ready when you are.</p><p>Three title angles, a description and hashtags will appear here. Start with a topic or see an example.</p>
+        </div>
+        <div id="results" hidden>
+          <div class="block"><div class="block-header"><h3>Title angles</h3><span>Choose or edit one</span></div>
+            <div id="titles"></div>
+          </div>
+          <div class="block"><div class="block-header"><label for="description">Description</label><button type="button" class="text-button copy" data-copy="description">Copy</button></div><textarea id="description" rows="6" maxlength="5000" aria-label="Description"></textarea></div>
+          <div class="block"><div class="block-header"><label for="hashtags">Hashtags</label><button type="button" class="text-button copy" data-copy="hashtags">Copy</button></div><textarea id="hashtags" rows="2" maxlength="650" aria-label="Hashtags"></textarea></div>
+          <div class="export"><button id="copyAll" type="button" class="secondary">Copy package</button><button id="download" type="button" class="primary">Download .txt <span aria-hidden="true">↓</span></button></div>
+          <p id="outputStatus" role="status" aria-live="polite"></p>
+          <p class="fine">Review your copy before publishing. Nothing is posted automatically.</p>
+        </div>
+      </section>
+    </div>
+    <footer>Own-key generation · No account required · Nothing stored by this app</footer>
+  </main>
+</body>
+</html>
