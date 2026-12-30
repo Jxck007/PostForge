@@ -1,3 +1,4 @@
+import {ProviderError,providerFailure,failureCode,networkFailure} from './providerErrors.ts'
 export type ImageModel={id:string;name:string;free:boolean}
 const ROOT='https://openrouter.ai/api/v1/images'
 const record=(v:unknown):Record<string,unknown>|null=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:null
@@ -41,9 +42,11 @@ export async function requestImage(key:string,modelId:string,models:ImageModel[]
  if(!model.id.endsWith(':free')&&!paidConsent)throw Error('Confirm potential charges before generating.')
  const clean=prompt.trim().slice(0,3500)
  if(!clean)throw Error('Enter a prompt.')
- const response=await fetch(ROOT,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({model:model.id,prompt:clean,n:1,response_format:'b64_json',provider:{allow_fallbacks:false}}),signal:AbortSignal.timeout(120000)})
- if(!response.ok)throw Error('Image generation failed ('+response.status+'). No retry or fallback was sent.')
+ let response:Response
+ try{response=await fetch(ROOT,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({model:model.id,prompt:clean,n:1,response_format:'b64_json',provider:{allow_fallbacks:false}}),signal:AbortSignal.timeout(120000)})}catch(e){if(e instanceof Error&&e.name==='TimeoutError')throw new ProviderError('Image timed out','Image provider did not finish within two minutes. No automatic retry was sent.');throw networkFailure(e)}
+ if(!response.ok){const failure=providerFailure(response.status,response.headers);throw new ProviderError(failure.title,'Image generation failed ('+response.status+'). '+failure.message,failure.retryAt)}
  const result=await response.json()
+ if(record(result)?.error)throw providerFailure(failureCode(record(result)?.error),response.headers)
  const dataUri=rasterDataUri(result)
  return dataUri
 }

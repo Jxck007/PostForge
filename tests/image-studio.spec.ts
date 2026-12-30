@@ -36,6 +36,7 @@ test('selected image model consent, generated image preview and exact-size PNG',
  await page.getByRole('button',{name:'Generate one image'}).click()
  await expect(page.getByText(/failed \(503\)/)).toBeVisible()
  expect(requests).toBe(1)
+ await page.getByRole('button',{name:'Dismiss notification'}).click()
  await expect(page.getByRole('button',{name:'Generate one image'})).toBeDisabled()
  await select.selectOption('mock/free:free')
  await page.getByRole('button',{name:'Generate one image'}).click()

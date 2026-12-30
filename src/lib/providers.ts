@@ -16,5 +16,5 @@ export function providerRequest(connection:TextConnection,system:string,user:str
   if(!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,150}$/.test(model))throw Error('Enter a Gemini model ID without models/ prefix.')
   return {url:providers.gemini.endpoint+encodeURIComponent(model)+':generateContent',headers:{'x-goog-api-key':key,'Content-Type':'application/json'},body:{systemInstruction:{parts:[{text:system}]},contents:[{role:'user',parts:[{text:user}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:3000}}}
  }
- return {url:providers[provider].endpoint,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:{model,messages:[{role:'system',content:system},{role:'user',content:user}],max_tokens:3000,...(provider==='openrouter'?{provider:{allow_fallbacks:false}}:{})}}
+ return {url:providers[provider].endpoint,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:{model,messages:[{role:'system',content:system},{role:'user',content:user}],max_tokens:3000,...(provider==='openrouter'?{stream:false,response_format:{type:'json_object'},provider:{allow_fallbacks:false,require_parameters:true,max_price:{prompt:0,completion:0}}}:{})}}
 }

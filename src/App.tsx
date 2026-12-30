@@ -12,6 +12,8 @@ import {
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import './MaterialStudio.css'
 import { generateCreatorDraft } from './lib/creatorAI'
+import {ProviderError,networkFailure} from './lib/providerErrors'
+import {ProviderToast} from './components/ProviderToast'
 import { CardArt,templates,promptFromPost,exportCanvas,type TemplateId } from './components/CardArt'
 import { ImageStudio } from './components/ImageStudio'
 import { useOpenRouterConnection } from './hooks/useOpenRouterConnection'
@@ -76,7 +78,7 @@ const baseTopics: Topic[] = [
     id: 'agent-workflows',
     title: 'What shipping an AI workflow taught me about real product constraints',
     summary: 'Share practical lessons from building with AI under strict guardrails.',
-    source: 'PostForge starter topic',
+    source: 'Starter topic',
     url: '',
     matchedKeywords: ['AI'],
     score: 10,
@@ -88,7 +90,7 @@ const baseTopics: Topic[] = [
     id: 'linux-focus',
     title: '3 Linux habits that made my student projects more reliable',
     summary: 'Turn daily command-line routines into a concise learning post.',
-    source: 'PostForge starter topic',
+    source: 'Starter topic',
     url: '',
     matchedKeywords: ['Linux'],
     score: 10,
@@ -100,7 +102,7 @@ const baseTopics: Topic[] = [
     id: 'react-preview',
     title: 'Why preview-driven UI building saves time in frontend projects',
     summary: 'Connect component previews to shipping confidence and iteration speed.',
-    source: 'PostForge starter topic',
+    source: 'Starter topic',
     url: '',
     matchedKeywords: ['React'],
     score: 10,
@@ -112,7 +114,7 @@ const baseTopics: Topic[] = [
     id: 'hackathon-retro',
     title: 'A hackathon retrospective: what I would keep and what I would cut',
     summary: 'Frame a candid post around tradeoffs, speed, and learning.',
-    source: 'PostForge starter topic',
+    source: 'Starter topic',
     url: '',
     matchedKeywords: ['Hackathons'],
     score: 10,
@@ -134,7 +136,7 @@ function readLocalStorage<T>(key: string, fallback: T): T {
 function buildStarterPost(topic:Topic,platform:Platform,brief:PostBrief=defaultBrief,notes=''):GeneratedPost{
  const interest=topic.matchedKeywords[0]||topic.interest||'Technology'
  const hashtags=[`#${interest.replace(/\s+/g,'')}`]
- const isPrompt=!topic.url&&topic.source==='PostForge starter topic'
+ const isPrompt=!topic.url&&topic.source==='Starter topic'
  const title=isPrompt?`Topic to explore: ${topic.title}`:topic.title
  const evidence=[topic.summary,notes&&notes!==topic.summary?notes:''].filter(Boolean).join('\n\n')
  const body=[title,evidence,topic.url?`Source: ${topic.source}`:''].filter(Boolean).join('\n\n')
@@ -186,6 +188,8 @@ function App() {
   const [imageOnly,setImageOnly] = useState(false)
   const [brief,setBrief]=useState<PostBrief>(defaultBrief)
   const generationEpoch=useRef(0)
+  const generationAbort=useRef<AbortController|null>(null)
+  const [providerError,setProviderError]=useState<ProviderError|null>(null)
   const [customTitle, setCustomTitle] = useState('')
   const [customSummary, setCustomSummary] = useState('')
   const [isSidebarExpanded, setIsSidebarExpanded] = useState(true)
@@ -271,27 +275,30 @@ function App() {
     setStatusMessage('Starter draft ready.')
   }
 
+  function cancelGeneration(){generationEpoch.current++;generationAbort.current?.abort();generationAbort.current=null;setIsGenerating(false)}
+  useEffect(()=>{if(location.pathname!=='/create'&&generationAbort.current){generationEpoch.current++;generationAbort.current.abort();generationAbort.current=null;setIsGenerating(false)}},[location.pathname])
   async function generateWithKey() {
-    if(!draftSource || isGenerating)return
-    if(!connection){setStatusMessage('Connect your own AI key in Settings. Your brief stays here.');navigate('/settings');return}
+    if(!draftSource || generationAbort.current)return
+    if(!connection){setProviderError(new ProviderError('Connect your AI','Connect your own AI key in Settings. Your brief stays here.'));setStatusMessage('');navigate('/settings');return}
     const token=++generationEpoch.current
-    setIsGenerating(true)
+    const abort=new AbortController();generationAbort.current=abort;setProviderError(null);setStatusMessage('');setIsGenerating(true)
     const source=!isCustomMode?{title:draftSource.title,summary:draftSource.summary,url:draftSource.url,publishedAt:draftSource.publishedAt,name:draftSource.source}:undefined
-    try{const result=await generateCreatorDraft(connection,draftSource.title,isCustomMode?draftSource.summary:customSummary,platform,brief,source)
+    try{const result=await generateCreatorDraft(connection,draftSource.title,isCustomMode?draftSource.summary:customSummary,platform,brief,source,abort.signal)
       if(token!==generationEpoch.current)return
       setDraftId(null);setArt('');setImageOnly(false);setGeneratedPost({...buildStarterPost(draftSource,platform,brief),caption:result.caption,hashtags:result.hashtags,cardTitle:result.imageTitle,cardSubtitle:result.imageSubtitle})
       setStage('write');navigate('/create'+location.search);setStatusMessage('AI draft ready. Check claims before sharing.')
-    }catch(error){if(token===generationEpoch.current)setStatusMessage(error instanceof Error?error.message:'Could not generate draft.')}finally{if(token===generationEpoch.current)setIsGenerating(false)}
+    }catch(error){if(token===generationEpoch.current)setProviderError(networkFailure(error))}finally{if(token===generationEpoch.current){generationAbort.current=null;setIsGenerating(false)}}
   }
   function chooseTopicForPost(id:string){
-    generationEpoch.current++;setIsGenerating(false);draftLoad.current++;setLastMode('topic');setSelectedTopicId(id);setDraftId(null);setGeneratedPost(null);setArt('');setImageOnly(false);setCustomSummary('');setBrief(defaultBrief);setStage('write');setStatusMessage('');navigate('/create?mode=topic')
+    cancelGeneration();draftLoad.current++;setLastMode('topic');setSelectedTopicId(id);setDraftId(null);setGeneratedPost(null);setArt('');setImageOnly(false);setCustomSummary('');setBrief(defaultBrief);setStage('write');setStatusMessage('');navigate('/create?mode=topic')
   }
   async function handoffSocial(){
     if(!generatedPost)return
-    const tab=window.open('about:blank','_blank')
-    if(tab)tab.opener=null
-    try{await navigator.clipboard.writeText(generatedPost.caption+'\n\n'+generatedPost.hashtags.join(' '));if(tab)tab.location.replace(platforms[platform].url);setStatusMessage(tab?'Caption copied. Paste it in '+platforms[platform].name+'.':'Caption copied. Open your social app manually.')}
-    catch{tab?.close();setStatusMessage('Clipboard unavailable. Copy the caption manually.')}
+    // Direct, synchronous URL navigation under the click gesture; never open a blank placeholder.
+    const destination=platforms[platform]
+    window.open(destination.url,'_blank','noopener,noreferrer')
+    try{await navigator.clipboard.writeText(generatedPost.caption+'\n\n'+generatedPost.hashtags.join(' '));setStatusMessage('Caption copied. Paste it in '+destination.name+'. If the new tab was blocked, use the Open link below.')}
+    catch{setProviderError(new ProviderError('Clipboard unavailable','The social site was requested. Copy your caption manually, or download it. If the new tab was blocked, use the Open link below.'))}
   }
   async function copyCaption() {
     if (!generatedPost) return
@@ -309,7 +316,7 @@ function App() {
     try {
       const dataUrl = await exportCanvas(imageCardRef.current)
       const link = document.createElement('a')
-      link.download = `postforge-card-${exportDate()}.png`
+      link.download = `post-card-${exportDate()}.png`
       link.href = dataUrl
       link.click()
       setStatusMessage('Downloaded a 1200 × 630 PNG card.')
@@ -337,11 +344,11 @@ function App() {
   function downloadCaption(){
     if(!generatedPost)return
     const blob=new Blob([generatedPost.caption+'\n\n'+generatedPost.hashtags.join(' ')],{type:'text/plain;charset=utf-8'})
-    const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='postforge-'+platform+'-'+exportDate()+'.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+    const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='post-'+platform+'-'+exportDate()+'.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
   }
   function openDraft(draft:Draft){
     const token=++draftLoad.current
-    generationEpoch.current++;setIsGenerating(false);setDraftId(draft.id);setStyle(templates.some(t=>t.id===draft.templateId)?draft.templateId!:'forge')
+    cancelGeneration();setDraftId(draft.id);setStyle(templates.some(t=>t.id===draft.templateId)?draft.templateId!:'forge')
     setPlatform(validPlatform(draft.platform)?draft.platform:'linkedin')
     setImageOnly(Boolean(draft.imageOnly));setStage('write');setArt('')
     setGeneratedPost(draft);navigate('/create');setStatusMessage('Draft opened.')
@@ -354,7 +361,7 @@ function App() {
   }
 
   function startCreation(mode: 'topic' | 'idea' | 'project') {
-    draftLoad.current++;generationEpoch.current++;setIsGenerating(false);setLastMode(mode);setDraftId(null)
+    draftLoad.current++;cancelGeneration();setLastMode(mode);setDraftId(null)
     if (mode === 'topic') {
       navigate('/discover?mode=topic')
       return
@@ -388,14 +395,15 @@ function App() {
   }[route] ?? {title:'Home',breadcrumb:'',actionLabel:'New post',onAction:()=>startCreation('idea'),disabled:false}
 
   return <AppShell navigation={navItems} isSidebarExpanded={isSidebarExpanded} onSidebarToggle={() => setIsSidebarExpanded((current) => !current)} title={topbar.title} breadcrumb={topbar.breadcrumb} actionLabel={topbar.actionLabel} onAction={topbar.onAction} actionDisabled={topbar.disabled} isCloudWorkspace={false} statusMessage={statusMessage} account={null}>
+    <ProviderToast error={providerError} onDismiss={()=>setProviderError(null)}/>
     <Routes>
       <Route path="/dashboard" element={<DashboardView drafts={drafts} topics={topicPool} onDiscover={() => startCreation('topic')} onStartIdea={() => startCreation('idea')} onStartProject={() => startCreation('project')} onStartVideo={()=>{}} onOpenDraft={openDraftById} />} />
       <Route path="/discover" element={<DiscoverDesk topics={rssTopics} starters={starterTopics} selectedId={selectedTopicId} interests={interests} newInterest={interestInput} onInterestInput={setInterestInput} onAdd={addInterest} onRemove={i=>setInterests(v=>v.filter(x=>x!==i))} onSelect={setSelectedTopicId} onUse={chooseTopicForPost} onRefresh={fetchTopics} busy={isFetchingTopics} error={topicError}/>}/>
       <Route path="/ideas" element={<Navigate to="/dashboard" replace/>}/>
-      <Route path="/create" element={<StudioView>{!generatedPost?<ComposeDesk platform={platform} onPlatform={setPlatform} title={customTitle} onTitle={setCustomTitle} notes={customSummary} onNotes={setCustomSummary} topic={selectedTopic} custom={isCustomMode} mode={creationMode} brief={brief} onBrief={setBrief} isGenerating={isGenerating} connected={Boolean(connection)} valid={Boolean(draftSource)} onStarter={createStarterDraft} onGenerate={generateWithKey}/>:<><div className="editor-toolbar"><label className="platform-picker"><span>Post for</span><select aria-label="Social platform" value={platform} onChange={e=>setPlatform(e.target.value as Platform)}>{Object.entries(platforms).map(([id,p])=><option key={id} value={id}>{p.name}</option>)}</select></label><div className="editor-progress" aria-label="Editing steps">{(['write','visual','review'] as const).map((step,index)=><button className={stage===step?'selected':''} aria-pressed={stage===step} key={step} onClick={()=>{setStage(step);scrollTo({top:0,behavior:'instant'})}}>{index+1} {step[0].toUpperCase()+step.slice(1)}</button>)}</div></div><section className={`studio-layout stage-${stage}`}>
+      <Route path="/create" element={<StudioView>{!generatedPost?<ComposeDesk platform={platform} onPlatform={setPlatform} title={customTitle} onTitle={setCustomTitle} notes={customSummary} onNotes={setCustomSummary} topic={selectedTopic} custom={isCustomMode} mode={creationMode} brief={brief} onBrief={setBrief} isGenerating={isGenerating} connected={Boolean(connection)} valid={Boolean(draftSource)} onStarter={createStarterDraft} onGenerate={generateWithKey} onCancel={()=>{cancelGeneration();setStatusMessage('Generation cancelled. Your brief is unchanged.')}}/>:<><div className="editor-toolbar"><label className="platform-picker"><span>Post for</span><select aria-label="Social platform" value={platform} onChange={e=>setPlatform(e.target.value as Platform)}>{Object.entries(platforms).map(([id,p])=><option key={id} value={id}>{p.name}</option>)}</select></label><div className="editor-progress" aria-label="Editing steps">{(['write','visual','review'] as const).map((step,index)=><button className={stage===step?'selected':''} aria-pressed={stage===step} key={step} onClick={()=>{setStage(step);scrollTo({top:0,behavior:'instant'})}}>{index+1} {step[0].toUpperCase()+step.slice(1)}</button>)}</div></div><section className={`studio-layout stage-${stage}`}>
       {stage==='write'&&<article className="editor-pane editor-stack writing-page"><div className="writing-title"><div><h2>Caption</h2><p>Make the words yours.</p></div><span className={countCaption(generatedPost.caption,generatedPost.hashtags)>platforms[platform].limit?'caption-count over':'caption-count'}>{countCaption(generatedPost.caption,generatedPost.hashtags)}/{platforms[platform].limit}</span></div><label><span className="sr-only">Caption</span><textarea className="caption-input" rows={11} value={generatedPost.caption} onChange={e=>setGeneratedPost(v=>v?{...v,caption:e.target.value}:v)}/></label><details><summary>Hashtags</summary><input aria-label="Hashtags" value={generatedPost.hashtags.join(' ')} onChange={e=>setGeneratedPost(v=>v?{...v,hashtags:e.target.value.split(' ').filter(Boolean)}:v)}/></details><div className="dock"><button className="secondary-button" onClick={saveDraft}>Save draft</button><button className="primary-button" onClick={()=>{setStage('visual');scrollTo(0,0)}}>Next: visual</button></div></article>}
       <CardArt template={style} title={generatedPost.cardTitle} subtitle={generatedPost.cardSubtitle} art={art} imageOnly={imageOnly} svgRef={imageCardRef}/>
-      {stage==='visual'&&<div className="visual-pane editor-stack"><ImageStudio apiKey={apiKey} autoPrompt={promptFromPost(generatedPost.caption,generatedPost.cardTitle,style)} onImage={v=>{setArt(v);setImageOnly(false)}} hasArt={Boolean(art)} onRemove={()=>{setArt('');setImageOnly(false)}} imageOnly={imageOnly} onImageOnly={setImageOnly}/><div className="field-title">Templates <small>8 layouts</small></div><div className="template-gallery">{templates.map(t=><button key={t.id} aria-label={t.name} aria-pressed={style===t.id} className={style===t.id?'gallery-item selected':'gallery-item'} onClick={()=>setStyle(t.id)}><CardArt template={t.id} title={generatedPost.cardTitle} subtitle={generatedPost.cardSubtitle} thumbnail/><span>{t.name}</span></button>)}</div><label><span>Card title</span><input value={generatedPost.cardTitle} onChange={e=>setGeneratedPost(v=>v?{...v,cardTitle:e.target.value}:v)} maxLength={180}/></label><details><summary>Card subtitle</summary><input aria-label="Card subtitle" value={generatedPost.cardSubtitle} onChange={e=>setGeneratedPost(v=>v?{...v,cardSubtitle:e.target.value}:v)} maxLength={180}/></details><div className="dock"><button className="secondary-button" onClick={saveDraft}>Save draft</button><button className="primary-button" onClick={()=>{setStage('review');scrollTo(0,0)}}>Next: review</button></div></div>}
+      {stage==='visual'&&<div className="visual-pane editor-stack"><ImageStudio apiKey={apiKey} textProvider={connection?.provider} onError={setProviderError} autoPrompt={promptFromPost(generatedPost.caption,generatedPost.cardTitle,style)} onImage={v=>{setArt(v);setImageOnly(false)}} hasArt={Boolean(art)} onRemove={()=>{setArt('');setImageOnly(false)}} imageOnly={imageOnly} onImageOnly={setImageOnly}/><div className="field-title">Templates <small>8 layouts</small></div><div className="template-gallery">{templates.map(t=><button key={t.id} aria-label={t.name} aria-pressed={style===t.id} className={style===t.id?'gallery-item selected':'gallery-item'} onClick={()=>setStyle(t.id)}><CardArt template={t.id} title={generatedPost.cardTitle} subtitle={generatedPost.cardSubtitle} thumbnail/><span>{t.name}</span></button>)}</div><label><span>Card title</span><input value={generatedPost.cardTitle} onChange={e=>setGeneratedPost(v=>v?{...v,cardTitle:e.target.value}:v)} maxLength={180}/></label><details><summary>Card subtitle</summary><input aria-label="Card subtitle" value={generatedPost.cardSubtitle} onChange={e=>setGeneratedPost(v=>v?{...v,cardSubtitle:e.target.value}:v)} maxLength={180}/></details><div className="dock"><button className="secondary-button" onClick={saveDraft}>Save draft</button><button className="primary-button" onClick={()=>{setStage('review');scrollTo(0,0)}}>Next: review</button></div></div>}
       {stage==='review'&&<><div className="linkedin-preview"><h2>Post preview</h2><p className="form-note">{platforms[platform].name} · {countCaption(generatedPost.caption,generatedPost.hashtags)}/{platforms[platform].limit} approximate characters. Review in the social app before posting.</p><p className="preview-caption">{generatedPost.caption}</p><div className="hashtag-row">{generatedPost.hashtags.join(' ')}</div>{safeExternalUrl(generatedPost.sourceUrl)&&<a href={safeExternalUrl(generatedPost.sourceUrl)} target="_blank" rel="noreferrer">View source</a>}</div><div className="review-actions"><button className="secondary-button" onClick={downloadImage} disabled={isExporting}><Download size={17}/>Download image card</button><button className="secondary-button" onClick={downloadCaption}><Download size={17}/>Download text</button><button className="secondary-button" onClick={copyCaption}><Copy size={17}/>Copy caption</button><button className="secondary-button" onClick={saveDraft}>Save draft</button><button className="primary-button handoff" onClick={handoffSocial}>Copy &amp; open {platforms[platform].name} <ExternalLink size={17}/></button><a className="manual-link" href={platforms[platform].url} target="_blank" rel="noreferrer">Open {platforms[platform].name} manually</a><small>Paste your caption and attach the image yourself.</small></div></>}
       </section></>}</StudioView>}/>
       <Route path="/drafts" element={<LibraryView><section className="draft-list">{drafts.length?drafts.map(d=><button className="list-row" key={d.id} onClick={()=>openDraft(d)}><span><strong>{d.title}</strong><small>{platforms[validPlatform(d.platform)?d.platform:'linkedin'].name} · {formatDate(d.updatedAt)}</small></span></button>):<div className="empty-list">No drafts yet.</div>}</section></LibraryView>}/>

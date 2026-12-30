@@ -29,7 +29,7 @@ export function ProviderConnection({connection,other,onOther}:{connection:Return
  {selected!=='openrouter'&&<label className="inline-option"><input type="checkbox" required/> Allow direct requests with my key; usage may cost money.</label>}
  <button type="submit" className="secondary-button" disabled={busy}>Use key</button>
  </form>
- <p className="form-note">Browser password managers may save or autofill your key if you opt in. PostForge never stores it. Provider keys in browser memory are exposed to scripts and extensions; use limited, disposable keys. Reload to clear.</p>
+ <p className="form-note">Browser password managers may save or autofill your key if you opt in. The app never stores it. Provider keys in browser memory are exposed to scripts and extensions; use limited, disposable keys. Reload to clear.</p>
  </>}
  {(notice||message)&&<p role="status" className="form-note">{message||notice}</p>}
  <a href={providers[active||selected].keys} target="_blank" rel="noreferrer" className="secondary-button">Manage provider keys</a>
