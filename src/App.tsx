@@ -1,33 +1,31 @@
-import { toPng } from 'html-to-image'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Compass,
   Copy,
   Download,
   ExternalLink,
-  Film,
   LayoutDashboard,
-  LoaderCircle,
   PenSquare,
-  RefreshCw,
   Settings,
   Sparkles,
 } from 'lucide-react'
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import './App.css'
+import './MaterialStudio.css'
+import { generateCreatorDraft } from './lib/creatorAI'
+import { CardArt,templates,promptFromPost,exportCanvas,type TemplateId } from './components/CardArt'
+import { ImageStudio } from './components/ImageStudio'
+import { useOpenRouterConnection } from './hooks/useOpenRouterConnection'
+import { ProviderConnection } from './components/ProviderConnection'
 import { AppShell, type AppRoute, type NavigationItem } from './components/AppShell'
 import { DashboardView } from './components/DashboardView'
-import { IdeaMachine } from './components/IdeaMachine'
-import { DiscoverView, LibraryView, SettingsView, StudioView } from './components/views'
-import { db, isFirebaseConfigured } from './lib/firebase'
-import {
-  importUserDrafts,
-  loadUserDrafts,
-  saveProfileSettings,
-  saveUserDraft,
-  type FirestoreDraft,
-} from './lib/firestoreDrafts'
-import { useAuth } from './hooks/useAuth'
+import { LibraryView, SettingsView, StudioView } from './components/views'
+import {DiscoverDesk,ComposeDesk} from './components/EditorialDesk'
+import {countCaption,defaultBrief,type PostBrief} from './lib/postPrompt'
+import './EditorialDesk.css'
+import {platforms,validPlatform,type Platform} from './lib/social'
+import {shortStarter} from './lib/socialStarter'
+import type {TextConnection} from './lib/providers'
+import {saveArt,loadArt} from './lib/localArt'
 
 type Topic = {
   id: string
@@ -58,24 +56,18 @@ type GeneratedPost = {
 }
 
 type Draft = GeneratedPost & {
+  templateId?:TemplateId
+  platform?:Platform
+  hasArt?:boolean
+  imageOnly?:boolean
   id: string
   createdAt: string
   updatedAt: string
   status: 'draft' | 'posted' | 'archived'
 }
 
-type GenerateResponse = {
-  postType: string
-  caption: string
-  hashtags: string[]
-  imageTitle: string
-  imageSubtitle: string
-  sourceCredit: string
-}
-
 const INTERESTS_KEY = 'postforge.interests'
 const DRAFTS_KEY = 'postforge.drafts'
-const LINKEDIN_URL = 'https://www.linkedin.com/feed/'
 
 const defaultInterests = ['AI', 'Python', 'Linux', 'Cloud', 'React', 'Hackathons']
 
@@ -139,35 +131,15 @@ function readLocalStorage<T>(key: string, fallback: T): T {
   }
 }
 
-function buildStarterPost(topic: Topic): GeneratedPost {
-  const interest = topic.matchedKeywords[0] || topic.interest || 'Technology'
-  return {
-    title: topic.title,
-    topicId: topic.id,
-    topicTitle: topic.title,
-    caption: `I have been thinking about ${topic.title.toLowerCase()}.\n\n${topic.summary}\n\nThe takeaway I want to keep testing: useful work becomes easier to share when the lesson is specific, honest, and actionable.\n\nWhat is one lesson from your recent build that is worth sharing?`,
-    hashtags: [`#${interest.replace(/\s+/g, '')}`, '#BuildInPublic', '#StudentDeveloper'],
-    cardTitle: topic.title,
-    cardSubtitle: `${interest} perspective for student builders`,
-    sourceCredit: topic.url ? `Source: ${topic.source}` : '',
-    sourceUrl: topic.url,
-    sourceName: topic.source,
-    postType: topic.format || 'Insight',
-    tone: 'Conversational',
-  }
-}
-
-async function apiRequest<T>(path: string, body: Record<string, unknown>): Promise<T> {
-  const response = await fetch(path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })
-  const payload = (await response.json().catch(() => ({}))) as T & { error?: string }
-  if (!response.ok) {
-    throw new Error(payload.error || 'The request could not be completed.')
-  }
-  return payload
+function buildStarterPost(topic:Topic,platform:Platform,brief:PostBrief=defaultBrief,notes=''):GeneratedPost{
+ const interest=topic.matchedKeywords[0]||topic.interest||'Technology'
+ const hashtags=[`#${interest.replace(/\s+/g,'')}`]
+ const isPrompt=!topic.url&&topic.source==='PostForge starter topic'
+ const title=isPrompt?`Topic to explore: ${topic.title}`:topic.title
+ const evidence=[topic.summary,notes&&notes!==topic.summary?notes:''].filter(Boolean).join('\n\n')
+ const body=[title,evidence,topic.url?`Source: ${topic.source}`:''].filter(Boolean).join('\n\n')
+ const short=platform==='x'||platform==='threads'?shortStarter(platform,title,evidence,hashtags):null
+ return {title:topic.title,topicId:topic.id,topicTitle:topic.title,caption:short?.caption??body,hashtags:short?.hashtags??hashtags,cardTitle:topic.title,cardSubtitle:topic.url?'Source: '+topic.source:brief.intent==='teach'?'Learning notes':'Notes for your post',sourceCredit:topic.url?'Source: '+topic.source:'',sourceUrl:topic.url,sourceName:topic.source,postType:brief.intent,tone:brief.tone}
 }
 
 function safeExternalUrl(value: string) {
@@ -185,17 +157,6 @@ function formatDate(value: string) {
   })
 }
 
-function formatPublishedDate(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
-    return 'Date unavailable'
-  }
-
-  return date.toLocaleDateString(undefined, {
-    month: 'short', day: 'numeric', year: 'numeric',
-  })
-}
-
 function exportDate() {
   const now = new Date()
   const year = now.getFullYear()
@@ -204,51 +165,27 @@ function exportDate() {
   return `${year}-${month}-${day}`
 }
 
-function toFirestoreDraft(draft: Draft): FirestoreDraft {
-  const fallbackTimestamp = draft.updatedAt || new Date().toISOString()
-  return {
-    id: draft.id,
-    caption: draft.caption || '',
-    hashtags: Array.isArray(draft.hashtags) ? draft.hashtags.filter((tag): tag is string => typeof tag === 'string') : [],
-    imageTitle: draft.cardTitle || '',
-    imageSubtitle: draft.cardSubtitle || '',
-    sourceTitle: draft.topicTitle || draft.title || '',
-    sourceUrl: draft.sourceUrl || '',
-    sourceName: draft.sourceName || '',
-    postType: draft.postType || 'Insight',
-    tone: draft.tone || 'Conversational',
-    status: draft.status || 'draft',
-    createdAt: draft.createdAt || fallbackTimestamp,
-    updatedAt: fallbackTimestamp,
-  }
-}
-
-function fromFirestoreDraft(draft: FirestoreDraft): Draft {
-  return {
-    id: draft.id,
-    title: draft.sourceTitle,
-    topicId: draft.id,
-    topicTitle: draft.sourceTitle,
-    caption: draft.caption,
-    hashtags: draft.hashtags,
-    cardTitle: draft.imageTitle,
-    cardSubtitle: draft.imageSubtitle,
-    sourceCredit: draft.sourceName ? `Source: ${draft.sourceName}` : '',
-    sourceUrl: draft.sourceUrl,
-    sourceName: draft.sourceName,
-    postType: draft.postType,
-    tone: draft.tone,
-    status: draft.status,
-    createdAt: draft.createdAt,
-    updatedAt: draft.updatedAt,
-  }
-}
-
 function App() {
   const location = useLocation()
   const navigate = useNavigate()
-  const creationMode = new URLSearchParams(location.search).get('mode')
+  const requestedMode=new URLSearchParams(location.search).get('mode')
+  const [lastMode,setLastMode]=useState<'idea'|'project'|'topic'>('idea')
+  const creationMode=location.pathname==='/create'&&(requestedMode==='idea'||requestedMode==='project'||requestedMode==='topic')?requestedMode:lastMode
+  useEffect(()=>{if(location.pathname==='/create'&&(requestedMode==='idea'||requestedMode==='project'||requestedMode==='topic'))setLastMode(requestedMode)},[location.pathname,requestedMode])
   const isCustomMode = location.pathname === '/create' && (creationMode === 'idea' || creationMode === 'project')
+  const [stage,setStage] = useState<'write'|'visual'|'review'>('write')
+  const [style,setStyle] = useState<TemplateId>('forge')
+  const [art,setArt] = useState('')
+  const openRouterConnection=useOpenRouterConnection()
+  const {apiKey}=openRouterConnection
+  const [otherConnection,setOtherConnection]=useState<TextConnection|null>(null)
+  const connection=apiKey?{provider:'openrouter' as const,key:apiKey,model:'openrouter/free'}:otherConnection
+  const [platform,setPlatform]=useState<Platform>('linkedin')
+  const [draftId,setDraftId]=useState<string|null>(null)
+  const draftLoad=useRef(0)
+  const [imageOnly,setImageOnly] = useState(false)
+  const [brief,setBrief]=useState<PostBrief>(defaultBrief)
+  const generationEpoch=useRef(0)
   const [customTitle, setCustomTitle] = useState('')
   const [customSummary, setCustomSummary] = useState('')
   const [isSidebarExpanded, setIsSidebarExpanded] = useState(true)
@@ -263,58 +200,11 @@ function App() {
   const [topicError, setTopicError] = useState('')
   const [isGenerating, setIsGenerating] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
-  const { user, isLoading: isAuthLoading, error: authError, signInWithGoogle, signOutUser: signOutFromGoogle } = useAuth()
-  const [isSigningIn, setIsSigningIn] = useState(false)
-  const [isDraftSyncLoading, setIsDraftSyncLoading] = useState(false)
-  const [draftSyncError, setDraftSyncError] = useState('')
-  const [isImportingDrafts, setIsImportingDrafts] = useState(false)
-  const imageCardRef = useRef<HTMLDivElement>(null)
+  const imageCardRef = useRef<SVGSVGElement>(null)
 
   useEffect(() => {
-    const firestore = db
-    if (!user || !firestore) {
-      setDrafts(readLocalStorage(DRAFTS_KEY, [] as Draft[]))
-      setIsDraftSyncLoading(false)
-      return
-    }
-
-    let isCurrent = true
-    setIsDraftSyncLoading(true)
-    setDraftSyncError('')
-    void Promise.all([
-      loadUserDrafts(firestore, user.uid),
-      saveProfileSettings(firestore, user.uid, {
-        displayName: user.displayName || '',
-        email: user.email || '',
-        updatedAt: new Date().toISOString(),
-      }),
-    ])
-      .then(([cloudDrafts]) => {
-        if (!isCurrent) return
-        setDrafts(cloudDrafts.map(fromFirestoreDraft))
-        setStatusMessage(`Cloud workspace ready for ${user.displayName || 'your account'}.`)
-      })
-      .catch(() => {
-        if (!isCurrent) return
-        setDraftSyncError('Could not load your Firestore drafts. Guest drafts remain on this device.')
-        setStatusMessage('Could not load your Firestore drafts.')
-      })
-      .finally(() => {
-        if (isCurrent) setIsDraftSyncLoading(false)
-      })
-
-    return () => {
-      isCurrent = false
-    }
-  }, [user])
-
-  useEffect(() => {
-    window.localStorage.setItem(INTERESTS_KEY, JSON.stringify(interests))
-  }, [interests])
-
-  useEffect(() => {
-    if (!user) window.localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts))
-  }, [drafts, user])
+    try{localStorage.setItem(INTERESTS_KEY,JSON.stringify(interests))}catch{/* optional */}
+  },[interests])
 
   const starterTopics = useMemo(() => {
     const lowered = interests.map((interest) => interest.toLowerCase())
@@ -324,7 +214,7 @@ function App() {
     return matching.length > 0 ? matching : baseTopics
   }, [interests])
 
-  const topicPool = rssTopics.length > 0 ? rssTopics : starterTopics
+  const topicPool = [...rssTopics,...starterTopics]
   const selectedTopic = topicPool.find((topic) => topic.id === selectedTopicId) ?? topicPool[0]
 
   useEffect(() => {
@@ -345,31 +235,21 @@ function App() {
     setStatusMessage(`Added interest "${cleaned}".`)
   }
 
-  async function signIn() {
-    setIsSigningIn(true)
-    try {
-      const didSignIn = await signInWithGoogle()
-      if (didSignIn) setStatusMessage('Signed in. Loading your Firestore workspace.')
-    } finally {
-      setIsSigningIn(false)
-    }
-  }
-
-  async function signOutUser() {
-    const didSignOut = await signOutFromGoogle()
-    if (didSignOut) {
-      setStatusMessage('Signed out. New changes will stay in this browser until you sign in again.')
-    }
-  }
-
   async function fetchTopics() {
     setIsFetchingTopics(true)
     setTopicError('')
     try {
-      const result = await apiRequest<{ topics: Topic[] }>('/api/fetch-topics', { interests, limit: 10 })
+      const tags=interests.filter(v=>/^[a-z0-9]+$/i.test(v)).slice(0,5)
+      if(!tags.length)throw Error('Add an interest such as Python or Linux.')
+      const results=await Promise.allSettled(tags.map(async tag=>{const response=await fetch('https://dev.to/api/articles?per_page=5&tag='+encodeURIComponent(tag.toLowerCase()),{signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error('Article source unavailable.');return await response.json() as Array<{id:number;title:string;description:string;url:string;published_at:string}>}))
+      const articles=results.flatMap(r=>r.status==='fulfilled'&&Array.isArray(r.value)?r.value:[])
+      if(results.every(r=>r.status==='rejected'))throw Error('DEV articles are unavailable. Your prompts are still here.')
+      const topics=[...new Map(articles.filter(a=>a&&Number.isSafeInteger(a.id)&&typeof a.title==='string'&&a.title.trim()&&typeof a.url==='string'&&a.url.startsWith('https://dev.to/')).map(a=>[a.id,{id:'dev-'+a.id,title:a.title.slice(0,300),summary:String(a.description||'').slice(0,800),source:'DEV',url:a.url,matchedKeywords:[],score:0,publishedAt:typeof a.published_at==='string'?a.published_at:''}])).values()].sort((a,b)=>(Date.parse(b.publishedAt)||0)-(Date.parse(a.publishedAt)||0)) as Topic[]
+      if(results.some(r=>r.status==='rejected'))setTopicError('Some DEV topics could not be refreshed. Showing the articles that loaded.')
+      const result={topics}
       setRssTopics(result.topics)
       if (result.topics[0]) setSelectedTopicId(result.topics[0].id)
-      setStatusMessage(result.topics.length ? `Found ${result.topics.length} RSS topics matched to your interests.` : 'No RSS topics matched yet. Starter topics remain available.')
+      setStatusMessage(result.topics.length ? `Found ${result.topics.length} public DEV articles.` : 'No RSS topics matched yet. Starter topics remain available.')
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not fetch topics.'
       setTopicError(message)
@@ -384,46 +264,35 @@ function App() {
 
   function createStarterDraft() {
     if (!draftSource) return
-    setGeneratedPost(buildStarterPost(draftSource))
+    setStage('write')
+    setDraftId(null);setArt('');setImageOnly(false)
+    setGeneratedPost(buildStarterPost(draftSource,platform,brief,isCustomMode?'':customSummary))
     navigate(`/create${isCustomMode ? location.search : ''}`)
-    setStatusMessage('Created an editable starter draft. Use Gemini when the server is configured.')
+    setStatusMessage('Starter draft ready.')
   }
 
-  async function generateWithGemini() {
-    if (!draftSource) return
-    const selectedTopic = draftSource
+  async function generateWithKey() {
+    if(!draftSource || isGenerating)return
+    if(!connection){setStatusMessage('Connect your own AI key in Settings. Your brief stays here.');navigate('/settings');return}
+    const token=++generationEpoch.current
     setIsGenerating(true)
-    try {
-      const result = await apiRequest<GenerateResponse>('/api/generate-post', {
-        title: selectedTopic.title,
-        summary: selectedTopic.summary,
-        source: selectedTopic.source,
-        sourceUrl: selectedTopic.url,
-        interests,
-      })
-      setGeneratedPost({
-        title: selectedTopic.title,
-        topicId: selectedTopic.id,
-        topicTitle: selectedTopic.title,
-        caption: result.caption,
-        hashtags: result.hashtags,
-        cardTitle: result.imageTitle,
-        cardSubtitle: result.imageSubtitle,
-        sourceCredit: result.sourceCredit,
-        sourceUrl: selectedTopic.url,
-        sourceName: selectedTopic.source,
-        postType: result.postType,
-        tone: 'Conversational',
-      })
-      navigate(`/create${isCustomMode ? location.search : ''}`)
-      setStatusMessage('Generated a draft with Gemini. Review every line before posting.')
-    } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : 'Could not generate a draft.')
-    } finally {
-      setIsGenerating(false)
-    }
+    const source=!isCustomMode?{title:draftSource.title,summary:draftSource.summary,url:draftSource.url,publishedAt:draftSource.publishedAt,name:draftSource.source}:undefined
+    try{const result=await generateCreatorDraft(connection,draftSource.title,isCustomMode?draftSource.summary:customSummary,platform,brief,source)
+      if(token!==generationEpoch.current)return
+      setDraftId(null);setArt('');setImageOnly(false);setGeneratedPost({...buildStarterPost(draftSource,platform,brief),caption:result.caption,hashtags:result.hashtags,cardTitle:result.imageTitle,cardSubtitle:result.imageSubtitle})
+      setStage('write');navigate('/create'+location.search);setStatusMessage('AI draft ready. Check claims before sharing.')
+    }catch(error){if(token===generationEpoch.current)setStatusMessage(error instanceof Error?error.message:'Could not generate draft.')}finally{if(token===generationEpoch.current)setIsGenerating(false)}
   }
-
+  function chooseTopicForPost(id:string){
+    generationEpoch.current++;setIsGenerating(false);draftLoad.current++;setLastMode('topic');setSelectedTopicId(id);setDraftId(null);setGeneratedPost(null);setArt('');setImageOnly(false);setCustomSummary('');setBrief(defaultBrief);setStage('write');setStatusMessage('');navigate('/create?mode=topic')
+  }
+  async function handoffSocial(){
+    if(!generatedPost)return
+    const tab=window.open('about:blank','_blank')
+    if(tab)tab.opener=null
+    try{await navigator.clipboard.writeText(generatedPost.caption+'\n\n'+generatedPost.hashtags.join(' '));if(tab)tab.location.replace(platforms[platform].url);setStatusMessage(tab?'Caption copied. Paste it in '+platforms[platform].name+'.':'Caption copied. Open your social app manually.')}
+    catch{tab?.close();setStatusMessage('Clipboard unavailable. Copy the caption manually.')}
+  }
   async function copyCaption() {
     if (!generatedPost) return
     try {
@@ -438,12 +307,7 @@ function App() {
     if (!imageCardRef.current || !generatedPost) return
     setIsExporting(true)
     try {
-      const dataUrl = await toPng(imageCardRef.current, {
-        cacheBust: true,
-        canvasWidth: 1200,
-        canvasHeight: 630,
-        pixelRatio: 1,
-      })
+      const dataUrl = await exportCanvas(imageCardRef.current)
       const link = document.createElement('a')
       link.download = `postforge-card-${exportDate()}.png`
       link.href = dataUrl
@@ -458,67 +322,30 @@ function App() {
 
   async function saveDraft() {
     if (!generatedPost) return
-    const timestamp = new Date().toISOString()
-    const nextDraft: Draft = {
-      ...generatedPost,
-      id: `${generatedPost.topicId}-${Date.now()}`,
-      createdAt: timestamp,
-      updatedAt: timestamp,
-      status: 'draft',
-    }
-
-    if (user && db) {
-      setIsDraftSyncLoading(true)
-      try {
-        await saveUserDraft(db, user.uid, toFirestoreDraft(nextDraft))
-        setDrafts((current) => [nextDraft, ...current.filter((draft) => draft.id !== nextDraft.id)])
-        setStatusMessage(`Saved draft "${nextDraft.title}" to Firestore.`)
-      } catch {
-        setDraftSyncError('Could not save this draft to Firestore. It has not been uploaded.')
-        setStatusMessage('Could not save the draft to Firestore.')
-      } finally {
-        setIsDraftSyncLoading(false)
-      }
-    } else {
-      setDrafts((current) => [nextDraft, ...current].slice(0, 12))
-      setStatusMessage(`Saved draft "${nextDraft.title}" locally.`)
-    }
-
-    navigate('/drafts')
+    const timestamp=new Date().toISOString(),id=draftId||crypto.randomUUID()
+    const previous=drafts.find(d=>d.id===id)
+    const next:Draft={...generatedPost,templateId:style,platform,hasArt:Boolean(art),imageOnly,id,createdAt:previous?.createdAt||timestamp,updatedAt:timestamp,status:'draft'}
+    try{
+      await saveArt(id,art)
+      const updated=[next,...drafts.filter(d=>d.id!==id)]
+      localStorage.setItem(DRAFTS_KEY,JSON.stringify(updated))
+      setDrafts(updated);setDraftId(id)
+      setStatusMessage('Draft saved on this device.')
+      navigate('/drafts')
+    }catch{setStatusMessage('Could not save draft. Download your caption and image before leaving.')}
   }
-
-  async function importLocalDrafts() {
-    if (!user || !db) return
-    const localDrafts = readLocalStorage(DRAFTS_KEY, [] as Draft[])
-    if (localDrafts.length === 0) {
-      setStatusMessage('There are no local drafts to import.')
-      return
-    }
-
-    setIsImportingDrafts(true)
-    setDraftSyncError('')
-    try {
-      await importUserDrafts(db, user.uid, localDrafts.map(toFirestoreDraft))
-      const cloudDrafts = await loadUserDrafts(db, user.uid)
-      setDrafts(cloudDrafts.map(fromFirestoreDraft))
-      setStatusMessage(`Imported ${localDrafts.length} local draft${localDrafts.length === 1 ? '' : 's'} to Firestore.`)
-    } catch {
-      setDraftSyncError('Could not import local drafts. Please try again.')
-      setStatusMessage('Could not import local drafts.')
-    } finally {
-      setIsImportingDrafts(false)
-    }
+  function downloadCaption(){
+    if(!generatedPost)return
+    const blob=new Blob([generatedPost.caption+'\n\n'+generatedPost.hashtags.join(' ')],{type:'text/plain;charset=utf-8'})
+    const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download='postforge-'+platform+'-'+exportDate()+'.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
   }
-
-  function openDraft(draft: Draft) {
-    const { id: _id, createdAt: _createdAt, updatedAt: _updatedAt, status: _status, ...post } = draft
-    void _id
-    void _createdAt
-    void _updatedAt
-    void _status
-    setGeneratedPost(post)
-    navigate('/create')
-    setStatusMessage(`Loaded draft "${draft.title}".`)
+  function openDraft(draft:Draft){
+    const token=++draftLoad.current
+    generationEpoch.current++;setIsGenerating(false);setDraftId(draft.id);setStyle(templates.some(t=>t.id===draft.templateId)?draft.templateId!:'forge')
+    setPlatform(validPlatform(draft.platform)?draft.platform:'linkedin')
+    setImageOnly(Boolean(draft.imageOnly));setStage('write');setArt('')
+    setGeneratedPost(draft);navigate('/create');setStatusMessage('Draft opened.')
+    if(draft.hasArt)void loadArt(draft.id).then(v=>{if(token===draftLoad.current)setArt(v)}).catch(()=>setStatusMessage('Saved image unavailable. Your text is intact.'))
   }
 
   function openDraftById(draftId: string) {
@@ -527,13 +354,17 @@ function App() {
   }
 
   function startCreation(mode: 'topic' | 'idea' | 'project') {
+    draftLoad.current++;generationEpoch.current++;setIsGenerating(false);setLastMode(mode);setDraftId(null)
     if (mode === 'topic') {
       navigate('/discover?mode=topic')
       return
     }
+    setStage('write')
+    setArt('')
+    setImageOnly(false)
     setGeneratedPost(null)
     setCustomTitle('')
-    setCustomSummary('')
+    setCustomSummary('');setBrief(defaultBrief);setStatusMessage('')
     navigate(`/create?mode=${mode}`)
   }
 
@@ -541,33 +372,34 @@ function App() {
     { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, mobile: true },
     { path: '/discover', label: 'Discover Topics', icon: Compass, mobile: true },
     { path: '/create', label: 'Create Post', icon: PenSquare, mobile: true },
-    { path: '/ideas', label: 'Video Ideas', icon: Film, mobile: true },
     { path: '/drafts', label: 'Drafts', icon: Sparkles, mobile: true },
     { path: '/settings', label: 'Settings', icon: Settings, secondary: true },
   ]
 
   const route = (location.pathname as AppRoute)
-  const createPageTitle = creationMode === 'project' ? 'Create Project Post' : creationMode === 'idea' ? 'Write From an Idea' : 'Create Post'
+  const createPageTitle = generatedPost ? 'Edit post' : 'New post'
   const topbar = {
     '/dashboard': { title: 'Dashboard', breadcrumb: 'Workspace overview', actionLabel: 'Create Post', onAction: () => startCreation('idea'), disabled: false },
-    '/discover': { title: 'Discover Topics', breadcrumb: 'Step 1 of 2 · Choose a topic', actionLabel: 'Create Post', onAction: createStarterDraft, disabled: !selectedTopic },
+    '/discover': { title: 'Discover', breadcrumb: '', actionLabel: 'Use topic', onAction: () => {if(selectedTopic)chooseTopicForPost(selectedTopic.id)}, disabled: !selectedTopic },
     '/create': { title: createPageTitle, breadcrumb: 'Write and review', actionLabel: generatedPost ? 'Save draft' : 'Create draft', onAction: generatedPost ? saveDraft : createStarterDraft, disabled: isGenerating || (!generatedPost && !draftSource) },
-    '/ideas': { title: 'Video Ideas', breadcrumb: 'YouTube · Idea Machine', actionLabel: 'Back to studio', onAction: () => startCreation('idea'), disabled: false },
-    '/drafts': { title: 'Drafts', breadcrumb: 'Saved writing', actionLabel: user ? 'Import Local Drafts' : 'Discover Topics', onAction: user ? importLocalDrafts : () => navigate('/discover'), disabled: Boolean(user && (isImportingDrafts || isDraftSyncLoading)) },
-    '/settings': { title: 'Settings', breadcrumb: 'Account and workspace', actionLabel: user ? 'Sign Out' : 'Sign In', onAction: user ? signOutUser : signIn, disabled: isSigningIn || isAuthLoading },
-  }[route] ?? { title: 'Dashboard', breadcrumb: 'Workspace overview', actionLabel: 'Create Post', onAction: createStarterDraft, disabled: false }
+    '/ideas': {title:'Home',breadcrumb:'',actionLabel:'New post',onAction:()=>startCreation('idea'),disabled:false},
+    '/drafts': {title:'Drafts',breadcrumb:'Saved posts',actionLabel:'New post',onAction:()=>startCreation('idea'),disabled:false},
+    '/settings': {title:'Settings',breadcrumb:'Preferences',actionLabel:'Home',onAction:()=>navigate('/dashboard'),disabled:false},
+  }[route] ?? {title:'Home',breadcrumb:'',actionLabel:'New post',onAction:()=>startCreation('idea'),disabled:false}
 
-  const account = user ? <button type="button" className="account-control" onClick={signOutUser}>{user.displayName || user.email || 'Sign out'}</button> : <button type="button" className="account-control" onClick={signIn} disabled={isSigningIn || isAuthLoading}>{isSigningIn ? 'Signing in' : isAuthLoading ? 'Checking account' : isFirebaseConfigured ? 'Sign in' : 'Guest mode'}</button>
-
-  return <AppShell navigation={navItems} isSidebarExpanded={isSidebarExpanded} onSidebarToggle={() => setIsSidebarExpanded((current) => !current)} title={topbar.title} breadcrumb={topbar.breadcrumb} actionLabel={topbar.actionLabel} onAction={topbar.onAction} actionDisabled={topbar.disabled} isCloudWorkspace={Boolean(user)} statusMessage={statusMessage} account={account}>
-    {authError && <div className="sync-error" role="alert">{authError}</div>}
+  return <AppShell navigation={navItems} isSidebarExpanded={isSidebarExpanded} onSidebarToggle={() => setIsSidebarExpanded((current) => !current)} title={topbar.title} breadcrumb={topbar.breadcrumb} actionLabel={topbar.actionLabel} onAction={topbar.onAction} actionDisabled={topbar.disabled} isCloudWorkspace={false} statusMessage={statusMessage} account={null}>
     <Routes>
-      <Route path="/dashboard" element={<DashboardView drafts={drafts} topics={topicPool} onDiscover={() => startCreation('topic')} onStartIdea={() => startCreation('idea')} onStartProject={() => startCreation('project')} onStartVideo={() => navigate('/ideas')} onOpenDraft={openDraftById} />} />
-      <Route path="/discover" element={<DiscoverView><section className="discover-layout"><article className="workspace-section"><div className="section-heading"><div><p>Topic preferences</p><h2>Your interests</h2></div></div><div className="interest-form"><input value={interestInput} onChange={(event) => setInterestInput(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') addInterest() }} placeholder="Add an interest, like Local LLMs" aria-label="Add interest" /><button type="button" className="primary-button" onClick={addInterest}>Add</button></div><div className="chip-list">{interests.map((interest) => <button key={interest} type="button" className="chip" onClick={() => setInterests((current) => current.filter((item) => item !== interest))}>{interest}<span aria-hidden="true">×</span></button>)}</div></article><article className="workspace-section topic-workspace"><div className="section-heading"><div><p>Available sources</p><h2>Topics for your next post</h2></div><button type="button" className="secondary-button" onClick={fetchTopics} disabled={isFetchingTopics}>{isFetchingTopics ? <LoaderCircle className="spin" size={16} /> : <RefreshCw size={16} />}{isFetchingTopics ? 'Fetching' : 'Refresh'}</button></div>{topicError && <div className="topic-error" role="alert">{topicError} Starter topics are still available.</div>}<div className="topic-list">{topicPool.map((topic) => <button key={topic.id} type="button" className={topic.id === selectedTopicId ? 'topic-card selected' : 'topic-card'} onClick={() => setSelectedTopicId(topic.id)}><div className="topic-meta"><span>{topic.source}</span><span>{topic.matchedKeywords.join(', ') || topic.format}</span></div><strong>{topic.title}</strong><p>{topic.summary}</p>{topic.url && <span className="topic-source">{formatPublishedDate(topic.publishedAt)} · Source preserved</span>}</button>)}</div></article></section></DiscoverView>} />
-      <Route path="/ideas" element={<IdeaMachine />} />
-      <Route path="/create" element={<StudioView><section className="studio-layout"><article className="editor-pane"><div className="section-heading"><div><p>Post editor</p><h2>{generatedPost ? 'Edit your post' : 'Generate or start a draft'}</h2></div></div>{generatedPost ? <div className="editor-stack"><label><span>Caption</span><textarea rows={10} value={generatedPost.caption} onChange={(event) => setGeneratedPost((current) => current ? { ...current, caption: event.target.value } : current)} /></label><label><span>Hashtags</span><input value={generatedPost.hashtags.join(' ')} onChange={(event) => setGeneratedPost((current) => current ? { ...current, hashtags: event.target.value.split(' ').map((tag) => tag.trim()).filter(Boolean) } : current)} /></label><label><span>Card title</span><input value={generatedPost.cardTitle} onChange={(event) => setGeneratedPost((current) => current ? { ...current, cardTitle: event.target.value } : current)} /></label><label><span>Card subtitle</span><input value={generatedPost.cardSubtitle} onChange={(event) => setGeneratedPost((current) => current ? { ...current, cardSubtitle: event.target.value } : current)} /></label>{generatedPost.sourceCredit && <p className="source-credit">{generatedPost.sourceCredit}</p>}<div className="button-row">{safeExternalUrl(generatedPost.sourceUrl) && <a className="secondary-button" href={safeExternalUrl(generatedPost.sourceUrl)} target="_blank" rel="noreferrer">View source<ExternalLink size={16} /></a>}<button type="button" className="primary-button" onClick={copyCaption}><Copy size={16} />Copy caption</button><button type="button" className="secondary-button" onClick={downloadImage} disabled={isExporting}>{isExporting ? <LoaderCircle className="spin" size={16} /> : <Download size={16} />}{isExporting ? 'Exporting' : 'Download image card'}</button><button type="button" className="secondary-button" onClick={saveDraft} disabled={Boolean(user && isDraftSyncLoading)}>Save draft</button><a className="secondary-button" href={LINKEDIN_URL} target="_blank" rel="noreferrer">Open LinkedIn<ExternalLink size={16} /></a></div></div> : isCustomMode ? <form className="editor-stack custom-source" onSubmit={(event) => { event.preventDefault(); void generateWithGemini() }}><p>{creationMode === 'project' ? 'Describe your actual project and what changed.' : 'Start with an idea or lesson you want to share.'}</p><label><span>{creationMode === 'project' ? 'Project or update title' : 'Your topic'}</span><input required minLength={8} maxLength={300} value={customTitle} onChange={(event) => setCustomTitle(event.target.value)} placeholder={creationMode === 'project' ? 'e.g. Redesigned my content studio' : 'e.g. What learning Docker taught me'}/></label><label><span>Notes and evidence (optional)</span><textarea rows={4} maxLength={1500} value={customSummary} onChange={(event) => setCustomSummary(event.target.value)} placeholder="What did you learn, build, or observe? Only add facts you can support."/></label><div className="button-row"><button type="submit" className="primary-button" disabled={!draftSource || isGenerating}>{isGenerating ? 'Generating…' : 'Generate with Gemini'}</button><button type="button" className="secondary-button" disabled={!draftSource || isGenerating} onClick={createStarterDraft}>Create starter draft</button></div><p className="form-note">The starter is an editable template, not an AI draft. Review all details.</p></form> : <div className="empty-state"><p>Select a topic in Discover, then generate with Gemini or create a local starter draft.</p><div className="button-row empty-actions"><button type="button" className="secondary-button" onClick={() => navigate('/discover')}>Discover topics</button><button type="button" className="primary-button" onClick={generateWithGemini} disabled={isGenerating}>{isGenerating ? 'Generating' : 'Generate with Gemini'}</button><button type="button" className="secondary-button" onClick={createStarterDraft}>Create starter draft</button></div></div>}</article><aside className="preview-pane"><div className="section-heading"><div><p>Live preview</p><h2>Post and image card</h2></div></div>{generatedPost ? <><div className="linkedin-preview"><div className="profile-row"><div className="avatar">J</div><div><strong>Jack</strong><p>Student developer · Building in public</p></div></div><p className="preview-caption">{generatedPost.caption}</p><div className="hashtag-row">{generatedPost.hashtags.map((tag, index) => <span key={`${tag}-${index}`}>{tag}</span>)}</div></div><div className="image-card-preview" ref={imageCardRef}><div className="image-card-overlay" /><p className="image-card-kicker">PostForge · Student builder</p><strong>{generatedPost.cardTitle}</strong><span>{generatedPost.cardSubtitle}</span></div></> : <div className="empty-state">Your post and downloadable image card will appear here.</div>}</aside></section></StudioView>} />
-      <Route path="/drafts" element={<LibraryView><section className="library-header"><div><p>Saved content</p><h2>Your drafts</h2></div>{user && <button type="button" className="secondary-button" onClick={importLocalDrafts} disabled={isImportingDrafts || isDraftSyncLoading}>{isImportingDrafts ? 'Importing' : 'Import local drafts'}</button>}</section>{isDraftSyncLoading && <p className="sync-message">Syncing your Firestore drafts…</p>}{draftSyncError && <div className="sync-error" role="alert">{draftSyncError}</div>}<div className="draft-list library-list">{drafts.length === 0 ? <div className="empty-state">No drafts yet. Discover a topic, then create your first post.</div> : drafts.map((draft) => <button key={draft.id} type="button" className="draft-card" onClick={() => openDraft(draft)}><div><strong>{draft.title}</strong><p>{draft.cardSubtitle}</p></div><span>{formatDate(draft.updatedAt)}</span></button>)}</div></LibraryView>} />
-      <Route path="/settings" element={<SettingsView><section className="settings-panel"><h2>Account and workspace</h2><p>{user ? `Signed in as ${user.email || user.displayName || 'your Google account'}. Drafts are saved to Firestore.` : 'You are using guest mode. Drafts are saved in this browser.'}</p><button type="button" className="primary-button" onClick={user ? signOutUser : signIn}>{user ? 'Sign out' : 'Sign in with Google'}</button></section></SettingsView>} />
+      <Route path="/dashboard" element={<DashboardView drafts={drafts} topics={topicPool} onDiscover={() => startCreation('topic')} onStartIdea={() => startCreation('idea')} onStartProject={() => startCreation('project')} onStartVideo={()=>{}} onOpenDraft={openDraftById} />} />
+      <Route path="/discover" element={<DiscoverDesk topics={rssTopics} starters={starterTopics} selectedId={selectedTopicId} interests={interests} newInterest={interestInput} onInterestInput={setInterestInput} onAdd={addInterest} onRemove={i=>setInterests(v=>v.filter(x=>x!==i))} onSelect={setSelectedTopicId} onUse={chooseTopicForPost} onRefresh={fetchTopics} busy={isFetchingTopics} error={topicError}/>}/>
+      <Route path="/ideas" element={<Navigate to="/dashboard" replace/>}/>
+      <Route path="/create" element={<StudioView>{!generatedPost?<ComposeDesk platform={platform} onPlatform={setPlatform} title={customTitle} onTitle={setCustomTitle} notes={customSummary} onNotes={setCustomSummary} topic={selectedTopic} custom={isCustomMode} mode={creationMode} brief={brief} onBrief={setBrief} isGenerating={isGenerating} connected={Boolean(connection)} valid={Boolean(draftSource)} onStarter={createStarterDraft} onGenerate={generateWithKey}/>:<><div className="editor-toolbar"><label className="platform-picker"><span>Post for</span><select aria-label="Social platform" value={platform} onChange={e=>setPlatform(e.target.value as Platform)}>{Object.entries(platforms).map(([id,p])=><option key={id} value={id}>{p.name}</option>)}</select></label><div className="editor-progress" aria-label="Editing steps">{(['write','visual','review'] as const).map((step,index)=><button className={stage===step?'selected':''} aria-pressed={stage===step} key={step} onClick={()=>{setStage(step);scrollTo({top:0,behavior:'instant'})}}>{index+1} {step[0].toUpperCase()+step.slice(1)}</button>)}</div></div><section className={`studio-layout stage-${stage}`}>
+      {stage==='write'&&<article className="editor-pane editor-stack writing-page"><div className="writing-title"><div><h2>Caption</h2><p>Make the words yours.</p></div><span className={countCaption(generatedPost.caption,generatedPost.hashtags)>platforms[platform].limit?'caption-count over':'caption-count'}>{countCaption(generatedPost.caption,generatedPost.hashtags)}/{platforms[platform].limit}</span></div><label><span className="sr-only">Caption</span><textarea className="caption-input" rows={11} value={generatedPost.caption} onChange={e=>setGeneratedPost(v=>v?{...v,caption:e.target.value}:v)}/></label><details><summary>Hashtags</summary><input aria-label="Hashtags" value={generatedPost.hashtags.join(' ')} onChange={e=>setGeneratedPost(v=>v?{...v,hashtags:e.target.value.split(' ').filter(Boolean)}:v)}/></details><div className="dock"><button className="secondary-button" onClick={saveDraft}>Save draft</button><button className="primary-button" onClick={()=>{setStage('visual');scrollTo(0,0)}}>Next: visual</button></div></article>}
+      <CardArt template={style} title={generatedPost.cardTitle} subtitle={generatedPost.cardSubtitle} art={art} imageOnly={imageOnly} svgRef={imageCardRef}/>
+      {stage==='visual'&&<div className="visual-pane editor-stack"><ImageStudio apiKey={apiKey} autoPrompt={promptFromPost(generatedPost.caption,generatedPost.cardTitle,style)} onImage={v=>{setArt(v);setImageOnly(false)}} hasArt={Boolean(art)} onRemove={()=>{setArt('');setImageOnly(false)}} imageOnly={imageOnly} onImageOnly={setImageOnly}/><div className="field-title">Templates <small>8 layouts</small></div><div className="template-gallery">{templates.map(t=><button key={t.id} aria-label={t.name} aria-pressed={style===t.id} className={style===t.id?'gallery-item selected':'gallery-item'} onClick={()=>setStyle(t.id)}><CardArt template={t.id} title={generatedPost.cardTitle} subtitle={generatedPost.cardSubtitle} thumbnail/><span>{t.name}</span></button>)}</div><label><span>Card title</span><input value={generatedPost.cardTitle} onChange={e=>setGeneratedPost(v=>v?{...v,cardTitle:e.target.value}:v)} maxLength={180}/></label><details><summary>Card subtitle</summary><input aria-label="Card subtitle" value={generatedPost.cardSubtitle} onChange={e=>setGeneratedPost(v=>v?{...v,cardSubtitle:e.target.value}:v)} maxLength={180}/></details><div className="dock"><button className="secondary-button" onClick={saveDraft}>Save draft</button><button className="primary-button" onClick={()=>{setStage('review');scrollTo(0,0)}}>Next: review</button></div></div>}
+      {stage==='review'&&<><div className="linkedin-preview"><h2>Post preview</h2><p className="form-note">{platforms[platform].name} · {countCaption(generatedPost.caption,generatedPost.hashtags)}/{platforms[platform].limit} approximate characters. Review in the social app before posting.</p><p className="preview-caption">{generatedPost.caption}</p><div className="hashtag-row">{generatedPost.hashtags.join(' ')}</div>{safeExternalUrl(generatedPost.sourceUrl)&&<a href={safeExternalUrl(generatedPost.sourceUrl)} target="_blank" rel="noreferrer">View source</a>}</div><div className="review-actions"><button className="secondary-button" onClick={downloadImage} disabled={isExporting}><Download size={17}/>Download image card</button><button className="secondary-button" onClick={downloadCaption}><Download size={17}/>Download text</button><button className="secondary-button" onClick={copyCaption}><Copy size={17}/>Copy caption</button><button className="secondary-button" onClick={saveDraft}>Save draft</button><button className="primary-button handoff" onClick={handoffSocial}>Copy &amp; open {platforms[platform].name} <ExternalLink size={17}/></button><a className="manual-link" href={platforms[platform].url} target="_blank" rel="noreferrer">Open {platforms[platform].name} manually</a><small>Paste your caption and attach the image yourself.</small></div></>}
+      </section></>}</StudioView>}/>
+      <Route path="/drafts" element={<LibraryView><section className="draft-list">{drafts.length?drafts.map(d=><button className="list-row" key={d.id} onClick={()=>openDraft(d)}><span><strong>{d.title}</strong><small>{platforms[validPlatform(d.platform)?d.platform:'linkedin'].name} · {formatDate(d.updatedAt)}</small></span></button>):<div className="empty-list">No drafts yet.</div>}</section></LibraryView>}/>
+      <Route path="/settings" element={<SettingsView><ProviderConnection connection={openRouterConnection} other={otherConnection} onOther={setOtherConnection}/><section className="settings-panel"><h2>Local workspace</h2><p>Drafts and saved images stay in this browser. No account or cloud sync. Clearing site data removes them; download important work.</p></section></SettingsView>}/>
       <Route path="/" element={<Navigate to="/dashboard" replace />} />
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>

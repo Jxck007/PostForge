@@ -1,0 +1,26 @@
+# User-owned provider connection — 30 Dec 2026
+
+Astryx-inspired is the default for a new browser; existing saved Material or Astryx preferences remain unchanged. The M3 navigation and optional Material appearance remain.
+
+## OpenRouter provider connection
+
+Official protocol: https://openrouter.ai/docs/guides/overview/auth/oauth and https://openrouter.ai/docs/api/api-reference/o-auth/exchange-auth-code-for-api-key .
+
+The Settings → AI connection button sends the user directly to OpenRouter /auth with a current-origin /oauth/openrouter callback, independent cryptographically random 32-byte state and verifier (base64url), S256 SHA-256 challenge, and an optional suggested user-controlled $1 key limit and 1-hour expiration. The user can change those suggestions on the provider authorization page. The protocol issues an inference API key, not an app login session or refresh token. No OAuth scopes or workspace IDs beyond the documented OpenRouter key flow are requested.
+
+Only the short-lived PKCE attempt (state, verifier, creation timestamp, exact callback URL) lives in sessionStorage, valid for 10 minutes. The callback is read and history query/fragment sanitized before React Router mounts; a no-referrer meta policy prevents passing the callback through browser referrers. Only one matching state/code on the exact secure-origin callback is accepted; missing, mismatched, duplicated, future/stale, denied, invalid and replayed callbacks fail closed. The attempt is consumed before any exchange. The verifier is never placed in a URL. The one-use authorization code necessarily arrives in the callback URL per provider protocol; PKCE protects that code against interception. Origin HTTPS is required outside localhost. Host must handle SPA fallback for /oauth/openrouter and use HTTPS; host/CDN logs may still see the inbound one-use code, so production must not log or retain callback query strings.
+
+Exchange uses only https://openrouter.ai/api/v1/auth/keys with code, verifier and S256; no cookies, cache, redirect-following, automatic retries or raw provider errors. Issued key lives only in React memory in that browser tab. Reloading clears the key. Disconnect clears the local key and pending attempt, aborts an in-flight callback exchange, and does not falsely claim to revoke the provider-created key. Users can revoke it in their OpenRouter key settings. Manual BYOK uses a labeled password field with username/current-password autocomplete and an explicit Use key button; users may choose browser password-manager save/autofill, but browser behavior varies and PostForge never writes the key to local/session storage, backend, database, or logs. Use a restricted inference key, not a management key.
+
+Text and video AI generation use only direct OpenRouter free routing with the user's connected/manual key. Image requests use the explicit image-model selection and confirmed paid-model opt-in. Legacy /api/generate-post and /api/generate-ideas endpoints fail closed with 410 even if a previous host has a configured GEMINI_API_KEY; never expose inference funded by the app owner. Offline drafts, deterministic card templates and video starters continue to work without any provider connection.
+
+## LinkedIn
+
+Official Posts API: https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api
+Official Share on LinkedIn: https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin
+
+The supported creation state is PUBLISHED. DRAFT may be returned as a state during retrieval, but is not an available create-state through these APIs. PostForge therefore retains local save, export, copy caption and manual LinkedIn open; the person makes the publishing decision in LinkedIn. Later official publish integration would require a registered developer application with the appropriate product/approved permissions, member OAuth (for example w_member_social), securely handled tokens, official media upload, an explicit review/confirmation before publishing, and verified receipt. Do not claim native LinkedIn draft creation or fake connectivity.
+
+No actual OpenRouter login, paid inference, account edits, OpenHands credit, LinkedIn publication, remote push or deployment occurred. All authorization and inference browser tests route to mock responses. Physical mobile browser/password-manager and live provider CORS/login/redirect behavior remain to be verified in a separate authorized review.
+
+Verification evidence: build, scoped lint and 12 Node tests pass. Local Chromium mock OAuth at 390 and 1366px verifies S256 challenge from exchanged verifier, one exchange, URL stripped, no key in browser storage/console, text and image using the same issued mock key, disconnect and replay rejection. Browser rejection cases include missing state, stale/mismatched state, denial, and failed provider exchange. Earlier desktop/320/390/430 responsive workflows, mock BYOK text/image, image consent and PNG export, offline upload, and Material/Astryx preference persistence pass. Local unit test confirms both legacy inference routes remain disabled with a fake owner GEMINI_API_KEY present. All authenticated provider requests omit cookies and referrers, disable caching and reject redirects.
