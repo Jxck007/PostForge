@@ -1,4 +1,4 @@
-import { ArrowRight, FolderGit2, Lightbulb, Newspaper, PenLine, Sparkles, Image, CheckCircle2 } from 'lucide-react'
+import { ArrowRight, FolderGit2, Lightbulb, Newspaper, PenLine, Sparkles, Image, CheckCircle2, Film, ArrowUpRight } from 'lucide-react'
 
 type DashboardDraft = {
   id: string
@@ -20,6 +20,7 @@ type DashboardViewProps = {
   onDiscover: () => void
   onStartIdea: () => void
   onStartProject: () => void
+  onStartVideo: () => void
   onOpenDraft: (draftId: string) => void
 }
 
@@ -27,7 +28,7 @@ const workflow = [
   { label: 'Choose source', icon: Newspaper },
   { label: 'Generate draft', icon: Sparkles },
   { label: 'Design visual', icon: Image },
-  { label: 'Review and publish', icon: CheckCircle2 },
+  { label: 'Review and publish', icon: CheckCircle2, Film, ArrowUpRight },
 ]
 
 function shortDate(value: string) {
@@ -39,7 +40,7 @@ function ActionLabel({ children }: { children: string }) {
   return <span className="launcher-action">{children}<ArrowRight size={16} /></span>
 }
 
-export function DashboardView({ drafts, topics, onDiscover, onStartIdea, onStartProject, onOpenDraft }: DashboardViewProps) {
+export function DashboardView({ drafts, topics, onDiscover, onStartIdea, onStartProject, onStartVideo, onOpenDraft }: DashboardViewProps) {
   const unfinishedDrafts = drafts.filter((draft) => draft.status === 'draft')
   const continueDraft = unfinishedDrafts[0]
   const recentDrafts = drafts.slice(0, 3)
@@ -48,8 +49,7 @@ export function DashboardView({ drafts, topics, onDiscover, onStartIdea, onStart
 
   return <div className="dashboard-page">
     <header className="dashboard-intro">
-      <div><h2>Create a relevant LinkedIn post</h2><p>Create from a fresh topic, your own idea, or a project update.</p></div>
-      <div className="dashboard-intro-actions"><button type="button" className="primary-button" onClick={onStartIdea}>Create a post</button><button type="button" className="secondary-button" onClick={onDiscover}>Discover topics</button></div>
+      <div className="editorial-hero-copy"><span className="editorial-kicker">THE WRITING DESK <span className="hero-dot"/> MANUAL PUBLISHING</span><h2>Good ideas.<br/><em>Better stories.</em></h2><p>A place to turn what you learn and build into something worth sharing.</p><div className="dashboard-intro-actions"><button type="button" className="primary-button" onClick={onStartIdea}>Start writing <ArrowUpRight size={18}/></button><button type="button" className="secondary-button" onClick={onDiscover}>Discover topics</button></div></div><div className="editorial-hero-art" aria-label="Example post card"><span className="sample-caption">SAMPLE COMPOSITION / 01</span><div className="sample-paper"><span>FIELD NOTES</span><strong>Make the work<br/>worth sharing.</strong><div className="sample-rule"/><small>From a first thought to a final draft.</small><span className="sample-mark">PF</span></div></div>
     </header>
 
     <section className="creation-launcher" aria-labelledby="creation-heading">
@@ -59,6 +59,7 @@ export function DashboardView({ drafts, topics, onDiscover, onStartIdea, onStart
         <button type="button" className="launcher-choice idea-choice" onClick={onStartIdea}><span className="launcher-icon"><Lightbulb size={23} /></span><span className="launcher-copy"><strong>Write from an idea</strong><small>Start from a thought, lesson, or opinion.</small><ActionLabel>Start writing</ActionLabel></span></button>
         <button type="button" className="launcher-choice project-choice" onClick={onStartProject}><span className="launcher-icon"><FolderGit2 size={23} /></span><span className="launcher-copy"><strong>Share a project update</strong><small>Explain what you built, changed, learned, or fixed.</small><ActionLabel>Create project post</ActionLabel></span></button>
       </div>
+      <button type="button" className="video-launcher" onClick={onStartVideo}><span className="video-launcher-icon"><Film size={22}/></span><span><strong>Video Idea Machine</strong><small>Generate YouTube titles, a description and hashtags.</small></span><span className="video-launcher-end">Open workbench <ArrowRight size={17}/></span></button>
     </section>
 
     <section className="workflow-guide" aria-label="Post creation workflow">

@@ -1,6 +1,19 @@
 # PostForge
 
-PostForge is a personal LinkedIn content preparation tool for a student developer. It finds RSS topics, generates editable Gemini drafts, previews a shareable card, and keeps posting fully manual.
+PostForge is an editorial content workbench for student developers. Turn an RSS topic, your own idea, or a real project update into an editable LinkedIn draft, preview a social card and export it. The Video Idea Machine creates YouTube title ideas, descriptions and hashtags. Publishing stays manual.
+
+## What changed in the relaunch
+
+- Editorial dashboard and responsive navigation, with distinct RSS, personal idea, project update and video workflows.
+- Local starter templates work without a backend; they are labeled separately from Gemini-generated drafts.
+- Gemini generation is server-side; Firebase isn’t required for guest drafts.
+- TypeScript, Vite, React, Playwright, Node’s test runner and GitHub Actions checks.
+
+[Redesign and verification notes](docs/RELAUNCH.md) · [Release-readiness skill](.codex/skills/release-readiness/SKILL.md)
+
+![PostForge desktop workbench](docs/postforge-workbench.png)
+
+![Video Idea Machine with an explicitly labeled local starter](docs/postforge-video.png)
 
 ## Local development
 
@@ -38,6 +51,9 @@ npx firebase-tools deploy --only firestore:rules
 
 ## Deploying to Vercel
 
+Deploy the public demo **without** a Gemini or Firebase configuration to provide a working local starter workflow without exposing API quota or private data. The Video Idea Machine and editor still work; live Gemini requires server setup and a protected, quota-limited deployment. For a real AI demo, configure Gemini in a private or otherwise access-controlled deployment. Never enable a paid API on an unrestricted public endpoint.
+
+
 1. Import this repository into Vercel and select the default Vite framework preset.
 2. Keep the default install command, set the build command to `npm run build`, and use `dist` as the output directory.
 3. Add these environment variables for Preview and Production:
@@ -74,4 +90,7 @@ npx firebase-tools deploy --only firestore:rules
 ```bash
 npm run build
 npm run lint
+npm test
+npx playwright install chromium
+npm run test:e2e
 ```

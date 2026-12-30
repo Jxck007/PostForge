@@ -3,6 +3,7 @@
     { "source": "/dashboard", "destination": "/index.html" },
     { "source": "/discover", "destination": "/index.html" },
     { "source": "/create", "destination": "/index.html" },
+    { "source": "/ideas", "destination": "/index.html" },
     { "source": "/drafts", "destination": "/index.html" },
     { "source": "/settings", "destination": "/index.html" }
   ]
