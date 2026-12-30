@@ -1,5 +1,9 @@
 # PostForge
 
+## Release idea workbench (review branch)
+
+The focused [Idea Machine](public/idea-machine/index.html) turns a song or short-film topic into three YouTube title angles, an editable description and hashtags using your own OpenRouter key. It also has a clearly labelled non-AI preview, copy and text download. Run `npm ci && npm run dev`, then open `http://localhost:5173/idea-machine/index.html`. The [complete workbench README](docs/IDEA-MACHINE.md) explains provider limits, tests, and local setup. This is separate from the social-post studio below.
+
 A local-first social post studio. Write, design, review, and manually share a caption with a card on LinkedIn, X, Instagram, Facebook or Threads. Material 3 is the default; copper light/dark themes and optional Astryx-inspired style.
 
 ## Run locally
