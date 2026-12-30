@@ -1,77 +1,32 @@
 # PostForge
 
-PostForge is a personal LinkedIn content preparation tool for a student developer. It finds RSS topics, generates editable Gemini drafts, previews a shareable card, and keeps posting fully manual.
+A local-first social post studio. Write, design, review, and manually share a caption with a card on LinkedIn, X, Instagram, Facebook or Threads. Material 3 is the default; copper light/dark themes and optional Astryx-inspired style.
 
-## Local development
+## Run locally
 
 ```bash
-npm install
+npm ci
 npm run dev
-```
-
-The Vite development server renders the frontend and local drafts. API routes are Vercel serverless functions, so use `vercel dev` when testing live RSS and Gemini locally.
-
-```bash
-cp .env.example .env.local
-# Add GEMINI_API_KEY to .env.local
-npx vercel dev
-```
-
-Never use a `VITE_` prefix for `GEMINI_API_KEY`; it is read only by `api/generate-post.ts` on the server.
-
-## Firebase setup
-
-1. Create a Firebase project and register a Web app.
-2. Enable **Google** under Firebase Authentication > Sign-in method.
-3. Create a Cloud Firestore database.
-4. Add the local host and deployed Vercel domain under Authentication > Settings > Authorized domains.
-5. Put the Firebase Web app configuration values in the `VITE_FIREBASE_*` variables from `.env.example`.
-6. Deploy [firestore.rules](./firestore.rules) before using the app in production. The rules permit each authenticated user to access only `users/{uid}/drafts/{draftId}` and `users/{uid}/settings/profile`.
-
-The Firebase web configuration is intentionally client-visible. It is not a server secret; access is controlled by Firebase Authentication and Firestore Rules. `GEMINI_API_KEY` remains server-only.
-
-To deploy the included rules with the Firebase CLI:
-
-```bash
-npx firebase-tools deploy --only firestore:rules
-```
-
-## Deploying to Vercel
-
-1. Import this repository into Vercel and select the default Vite framework preset.
-2. Keep the default install command, set the build command to `npm run build`, and use `dist` as the output directory.
-3. Add these environment variables for Preview and Production:
-   - `GEMINI_API_KEY` - server-side only. Do not prefix it with `VITE_`.
-   - `VITE_FIREBASE_API_KEY`
-   - `VITE_FIREBASE_AUTH_DOMAIN`
-   - `VITE_FIREBASE_PROJECT_ID`
-   - `VITE_FIREBASE_STORAGE_BUCKET`
-   - `VITE_FIREBASE_MESSAGING_SENDER_ID`
-   - `VITE_FIREBASE_APP_ID`
-4. Deploy Firestore rules, then add the deployed Vercel domain to Firebase Authentication > Settings > Authorized domains.
-5. Deploy the project. Vercel automatically serves `api/generate-post.ts` and `api/fetch-topics.ts` as serverless functions alongside the Vite frontend.
-
-### Deployment Checklist
-
-- [ ] `npm run build` and `npm run lint` pass locally.
-- [ ] `GEMINI_API_KEY` is present only in Vercel environment variables, never in a `VITE_` variable or client source.
-- [ ] All Firebase `VITE_FIREBASE_*` values match the Firebase Web app configuration.
-- [ ] Google sign-in is enabled and the Vercel production domain is authorized in Firebase Auth.
-- [ ] [firestore.rules](./firestore.rules) are deployed and owner-only access is verified.
-- [ ] `/api/fetch-topics` returns topics in the deployed environment.
-- [ ] `/api/generate-post` returns an editable draft when `GEMINI_API_KEY` is configured.
-- [ ] Copy caption, download image, and open LinkedIn are manually tested.
-
-### Production Guardrails
-
-- LinkedIn posting remains manual: copy the caption, download the image, then open LinkedIn yourself.
-- Do not add LinkedIn scraping, a LinkedIn API integration, browser automation, an iframe composer, auto-comments, auto-DMs, or auto-connect behavior.
-- Gemini access remains server-side only through `api/generate-post.ts`; API keys never belong in frontend code.
-- This V1 does not use Cloudflare, Firebase Storage, payments, or other paid product features.
-
-## Verification
-
-```bash
 npm run build
 npm run lint
+npm test
 ```
+
+No environment file, Firebase, account or backend needed. Deploy the generated `dist/` as a static site with SPA deep-link fallback, HTTPS and restrictive security headers (Cloudflare Pages example in public/). Never deploy the old server inference endpoints. They return 410 and are retained only for regression tests. Serve OAuth callback without logging its query.
+
+## AI connections
+
+- OpenRouter: official PKCE sign-in or a temporary own key, free text router with JSON format, zero-price cap and no fallback; explicit image model selection and paid-image consent. Text generation has a 45-second deadline and Cancel. A prominent alert distinguishes rejected/expired keys, rate limits, billing/permission failures, unavailable models and malformed output. A countdown appears only when actual response reset headers are available. No automatic retry.
+- Gemini, Groq, Cerebras, xAI Grok: direct text BYOK to their official HTTPS endpoints. Enter a current exact model ID (Groq suggested model editable). Keys in React memory only. Request uses user's quota/credits, not this project's. No automatic paid fallback.
+- OPTIONS preflight for the four additional origins passed without credentials; real authenticated inference is not tested. Providers generally advise keeping keys server-side: this is an explicit user-controlled browser-only option; use scoped, short-lived/disposable keys, trusted browsers and review provider billing/privacy limits. No secret is placed in source, URL, storage, server, logs or exports. Browser password managers may offer save/autofill separately. Reload/disconnect clears local key; revoke at provider if needed.
+- Hosted consumer ChatGPT plan sign-in needs approval for hosted applications; official local open-source sign-in is a separate future edition. Claude browser sign-in is not an API. Manual copy/paste works today. LinkedIn draft creation is not supported by its published Posts API; manual post only.
+
+## What stays local
+
+Saved draft text/platform/template in localStorage, raster images in IndexedDB. Download TXT and exact 1200×630 PNG before clearing site data or switching devices. Review character counts in the destination (counts here are approximate; platform/account-specific limits and image sizes vary). No auto posting. Offline, unbranded templates work without any key. Open Visual and select Generate image from post to edit the prompt, load the image model catalogue and choose a compatible model. Only the OpenRouter image endpoint is integrated; other connected text providers are not assumed to support images. A free template remains available if no free image model exists. Copy & open uses the real destination URL directly and keeps a separate manual link in case popups or clipboard access are blocked. Video ideas are not exposed in this MVP.
+
+## Research
+
+Discover refreshes public DEV articles; the source name/date remain visible. Paste source links, facts or recent research in the editor. No Agent Reach runtime, arbitrary crawling or automated news claims. OpenRouter provider-led search may be added with verified citations and explicit cost consent in a later version. Never present unverified notes as current facts.
+
+Provider references: [OpenRouter PKCE](https://openrouter.ai/docs/guides/overview/auth/oauth), [Gemini API](https://ai.google.dev/api/generate-content), [Groq](https://console.groq.com/docs/text-chat), [Cerebras](https://inference-docs.cerebras.ai/), [xAI](https://docs.x.ai/), [Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart).
